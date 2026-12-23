@@ -28,9 +28,6 @@ TIEMPO_EXPIRACION_SEGUNDOS = 600
 TELEGRAM_BOT_TOKEN = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
 TELEGRAM_CHAT_ID = (os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
 
-ULTIMO_AVISO_TELEGRAM = {}
-COOLDOWN_TELEGRAM_SEGUNDOS = 1800  # 30 minutos por invernadero, sensor y tipo de alerta
-
 
 def obtener_conexion():
     if not DATABASE_URL:
@@ -611,7 +608,11 @@ def guardar_permisos_invernaderos():
 @app.route("/api/lecturas", methods=["GET"])
 def obtener_lecturas():
     invernadero_id = request.args.get("invernadero", default=1, type=int)
-    fecha = (request.args.get("fecha") or "").strip()  # formato YYYY-MM-DD
+    limite = request.args.get("limite", default=500, type=int)
+    fecha = (request.args.get("fecha") or "").strip()
+
+    limite = max(1, min(limite or 500, 2000))
+
     conn = None
     try:
         conn = obtener_conexion()
@@ -647,11 +648,11 @@ def obtener_lecturas():
                 FROM lectura_sensor l
                 INNER JOIN sensor s ON l.id_sensor = s.id_sensor
                 WHERE s.id_invernadero = %s
-                  AND (l.fecha_hora AT TIME ZONE 'UTC' AT TIME ZONE 'America/Guayaquil')::date = %s::date
+                  AND l.fecha_hora::date = %s::date
                 ORDER BY l.fecha_hora DESC, l.id_lectura DESC
-                LIMIT 500
+                LIMIT %s
                 """,
-                (invernadero_id, fecha),
+                (invernadero_id, fecha, limite),
             )
         else:
             cursor.execute(
@@ -661,9 +662,9 @@ def obtener_lecturas():
                 INNER JOIN sensor s ON l.id_sensor = s.id_sensor
                 WHERE s.id_invernadero = %s
                 ORDER BY l.fecha_hora DESC, l.id_lectura DESC
-                LIMIT 15
+                LIMIT %s
                 """,
-                (invernadero_id,),
+                (invernadero_id, limite),
             )
 
         historial = []
@@ -751,16 +752,12 @@ def guardar_lectura():
                     )
                     conn.commit()
 
-                clave_telegram = (id_inv, id_sensor_int, tipo_alerta)
-                ahora_tg = time.time()
-                if ahora_tg - ULTIMO_AVISO_TELEGRAM.get(clave_telegram, 0) >= COOLDOWN_TELEGRAM_SEGUNDOS:
-                    if enviar_aviso_telegram(
-                        f"⚠️ <b>AgroSense — Alerta de Riego / Sensor</b>\n"
-                        f"• <b>Invernadero:</b> #{id_inv}\n"
-                        f"• <b>Sensor:</b> {nom_s} (#{id_sensor_int})\n"
-                        f"• <b>Detalle:</b> {detalle_alerta}"
-                    ):
-                        ULTIMO_AVISO_TELEGRAM[clave_telegram] = ahora_tg
+                enviar_aviso_telegram(
+                    f"⚠️ <b>AgroSense — Alerta de Riego / Sensor</b>\n"
+                    f"• <b>Invernadero:</b> #{id_inv}\n"
+                    f"• <b>Sensor:</b> {nom_s} (#{id_sensor_int})\n"
+                    f"• <b>Detalle:</b> {detalle_alerta}"
+                )
 
         return jsonify({"ok": True, "mensaje": "Lectura guardada"}), 201
     except Exception as e:
@@ -946,3 +943,8 @@ def cambiar_actuador():
     finally:
         if conn:
             conn.close()
+
+
+if __name__ == "__main__":
+    puerto = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=puerto)
