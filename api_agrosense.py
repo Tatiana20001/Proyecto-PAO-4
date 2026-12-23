@@ -28,6 +28,9 @@ TIEMPO_EXPIRACION_SEGUNDOS = 600
 TELEGRAM_BOT_TOKEN = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
 TELEGRAM_CHAT_ID = (os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
 
+ULTIMO_AVISO_TELEGRAM = {}
+COOLDOWN_TELEGRAM_SEGUNDOS = 1800  # 30 minutos por invernadero, sensor y tipo de alerta
+
 
 def obtener_conexion():
     if not DATABASE_URL:
@@ -732,12 +735,16 @@ def guardar_lectura():
                     )
                     conn.commit()
 
-                enviar_aviso_telegram(
-                    f"⚠️ <b>AgroSense — Alerta de Riego / Sensor</b>\n"
-                    f"• <b>Invernadero:</b> #{id_inv}\n"
-                    f"• <b>Sensor:</b> {nom_s} (#{id_sensor_int})\n"
-                    f"• <b>Detalle:</b> {detalle_alerta}"
-                )
+                clave_telegram = (id_inv, id_sensor_int, tipo_alerta)
+                ahora_tg = time.time()
+                if ahora_tg - ULTIMO_AVISO_TELEGRAM.get(clave_telegram, 0) >= COOLDOWN_TELEGRAM_SEGUNDOS:
+                    if enviar_aviso_telegram(
+                        f"⚠️ <b>AgroSense — Alerta de Riego / Sensor</b>\n"
+                        f"• <b>Invernadero:</b> #{id_inv}\n"
+                        f"• <b>Sensor:</b> {nom_s} (#{id_sensor_int})\n"
+                        f"• <b>Detalle:</b> {detalle_alerta}"
+                    ):
+                        ULTIMO_AVISO_TELEGRAM[clave_telegram] = ahora_tg
 
         return jsonify({"ok": True, "mensaje": "Lectura guardada"}), 201
     except Exception as e:
