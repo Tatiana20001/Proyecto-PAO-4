@@ -4,6 +4,7 @@ import os
 import random
 import smtplib
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from email.message import EmailMessage
@@ -109,12 +110,16 @@ def enviar_correo_recuperacion(correo_destino, nombre_usuario, codigo):
 
 
 def enviar_aviso_telegram(mensaje):
-    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+    token = (os.environ.get("TELEGRAM_BOT_TOKEN") or TELEGRAM_BOT_TOKEN or "").strip()
+    chat_id = (os.environ.get("TELEGRAM_CHAT_ID") or TELEGRAM_CHAT_ID or "").strip()
+
+    if not token or not chat_id:
+        print("Telegram omitido: falta TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID.")
         return False
 
-    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
     payload = urllib.parse.urlencode({
-        "chat_id": TELEGRAM_CHAT_ID,
+        "chat_id": chat_id,
         "text": mensaje,
         "parse_mode": "HTML",
     }).encode("utf-8")
@@ -123,7 +128,14 @@ def enviar_aviso_telegram(mensaje):
         req = urllib.request.Request(url, data=payload, method="POST")
         with urllib.request.urlopen(req, timeout=10) as resp:
             resultado = json.loads(resp.read().decode("utf-8"))
-            return bool(resultado.get("ok"))
+            ok = bool(resultado.get("ok"))
+            if not ok:
+                print("Telegram respondió ok=False:", resultado)
+            return ok
+    except urllib.error.HTTPError as e:
+        detalle = e.read().decode("utf-8", errors="replace")
+        print(f"Error HTTP Telegram ({e.code}): {detalle}")
+        return False
     except Exception as e:
         print("Error enviando aviso a Telegram:", e)
         return False
@@ -891,14 +903,19 @@ def cambiar_actuador():
         conn.commit()
 
         linea_inv = f"\n• <b>Invernadero:</b> #{id_invernadero}" if id_invernadero is not None else ""
-        enviar_aviso_telegram(
+        telegram_ok = enviar_aviso_telegram(
             f"💧 <b>AgroSense — Cambio de Bomba de Agua</b>{linea_inv}\n"
             f"• <b>Bomba:</b> {nombre_actuador}\n"
             f"• <b>Estado:</b> {estado}\n"
             f"• <b>Modo:</b> {modo}"
         )
 
-        return jsonify({"ok": True, "id_actuador": id_act_int, "estado": estado})
+        return jsonify({
+            "ok": True,
+            "id_actuador": id_act_int,
+            "estado": estado,
+            "telegram_enviado": telegram_ok,
+        })
     except Exception as e:
         if conn:
             conn.rollback()
