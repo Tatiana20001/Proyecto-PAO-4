@@ -611,6 +611,7 @@ def guardar_permisos_invernaderos():
 @app.route("/api/lecturas", methods=["GET"])
 def obtener_lecturas():
     invernadero_id = request.args.get("invernadero", default=1, type=int)
+    fecha = (request.args.get("fecha") or "").strip()  # formato YYYY-MM-DD
     conn = None
     try:
         conn = obtener_conexion()
@@ -639,17 +640,32 @@ def obtener_lecturas():
                 "fecha_hora": row[5].strftime("%H:%M") if row[5] is not None else "--:--",
             })
 
-        cursor.execute(
-            """
-            SELECT l.id_lectura, s.nombre, l.valor, s.unidad_medida, l.fecha_hora
-            FROM lectura_sensor l
-            INNER JOIN sensor s ON l.id_sensor = s.id_sensor
-            WHERE s.id_invernadero = %s
-            ORDER BY l.fecha_hora DESC, l.id_lectura DESC
-            LIMIT 15
-            """,
-            (invernadero_id,),
-        )
+        if fecha:
+            cursor.execute(
+                """
+                SELECT l.id_lectura, s.nombre, l.valor, s.unidad_medida, l.fecha_hora
+                FROM lectura_sensor l
+                INNER JOIN sensor s ON l.id_sensor = s.id_sensor
+                WHERE s.id_invernadero = %s
+                  AND (l.fecha_hora AT TIME ZONE 'UTC' AT TIME ZONE 'America/Guayaquil')::date = %s::date
+                ORDER BY l.fecha_hora DESC, l.id_lectura DESC
+                LIMIT 500
+                """,
+                (invernadero_id, fecha),
+            )
+        else:
+            cursor.execute(
+                """
+                SELECT l.id_lectura, s.nombre, l.valor, s.unidad_medida, l.fecha_hora
+                FROM lectura_sensor l
+                INNER JOIN sensor s ON l.id_sensor = s.id_sensor
+                WHERE s.id_invernadero = %s
+                ORDER BY l.fecha_hora DESC, l.id_lectura DESC
+                LIMIT 15
+                """,
+                (invernadero_id,),
+            )
+
         historial = []
         for row in cursor.fetchall():
             historial.append({
