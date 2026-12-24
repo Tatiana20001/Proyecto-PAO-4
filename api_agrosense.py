@@ -638,7 +638,8 @@ def obtener_lecturas():
                 "tipo_variable": row[2],
                 "unidad_medida": row[3],
                 "valor": float(row[4]) if row[4] is not None else None,
-                "fecha_hora": row[5].strftime("%H:%M") if row[5] is not None else "--:--",
+                "fecha": row[5].strftime("%Y-%m-%d") if row[5] is not None else "",
+                "fecha_hora": row[5].strftime("%Y-%m-%d %H:%M") if row[5] is not None else "--:--",
             })
 
         if fecha:
@@ -669,12 +670,16 @@ def obtener_lecturas():
 
         historial = []
         for row in cursor.fetchall():
+            fecha_str = row[4].strftime("%Y-%m-%d") if row[4] is not None else ""
+            hora_str = row[4].strftime("%H:%M") if row[4] is not None else "--:--"
             historial.append({
                 "id_lectura": row[0],
                 "sensor": row[1],
                 "valor": float(row[2]) if row[2] is not None else 0,
                 "unidad": row[3],
-                "hora": row[4].strftime("%H:%M") if row[4] is not None else "--:--",
+                "fecha": fecha_str,
+                "hora": hora_str,
+                "fecha_hora": f"{fecha_str} {hora_str}".strip() if fecha_str else hora_str,
             })
 
         return jsonify({"ok": True, "ultimas": ultimas, "historial": historial})
@@ -772,20 +777,34 @@ def guardar_lectura():
 @app.route("/api/alertas", methods=["GET"])
 def obtener_alertas():
     invernadero_id = request.args.get("invernadero", default=1, type=int)
+    fecha = (request.args.get("fecha") or "").strip()
     conn = None
     try:
         conn = obtener_conexion()
         cursor = conn.cursor()
-        cursor.execute(
-            """
-            SELECT id_alerta, id_sensor, tipo, mensaje, valor_lectura, severidad, fecha_hora, leida
-            FROM alerta
-            WHERE id_invernadero = %s
-            ORDER BY fecha_hora DESC, id_alerta DESC
-            LIMIT 20
-            """,
-            (invernadero_id,),
-        )
+        if fecha:
+            cursor.execute(
+                """
+                SELECT id_alerta, id_sensor, tipo, mensaje, valor_lectura, severidad, fecha_hora, leida
+                FROM alerta
+                WHERE id_invernadero = %s
+                  AND fecha_hora::date = %s::date
+                ORDER BY fecha_hora DESC, id_alerta DESC
+                LIMIT 50
+                """,
+                (invernadero_id, fecha),
+            )
+        else:
+            cursor.execute(
+                """
+                SELECT id_alerta, id_sensor, tipo, mensaje, valor_lectura, severidad, fecha_hora, leida
+                FROM alerta
+                WHERE id_invernadero = %s
+                ORDER BY fecha_hora DESC, id_alerta DESC
+                LIMIT 20
+                """,
+                (invernadero_id,),
+            )
         alertas = [
             {
                 "id_alerta": r[0],
@@ -794,6 +813,8 @@ def obtener_alertas():
                 "mensaje": r[3],
                 "valor_lectura": float(r[4]) if r[4] is not None else None,
                 "severidad": r[5],
+                "fecha": r[6].strftime("%Y-%m-%d") if r[6] else "",
+                "hora": r[6].strftime("%H:%M") if r[6] else "",
                 "fecha_hora": r[6].strftime("%Y-%m-%d %H:%M") if r[6] else "",
                 "leida": bool(r[7]),
             }
@@ -910,31 +931,23 @@ def cambiar_actuador():
                 pass
 
         cursor.execute(
-            "UPDATE actuador SET estado = %s WHERE id_actuador = %s",
+            """
+            UPDATE actuador
+            SET estado = %s,
+                ultima_actualizacion = (NOW() AT TIME ZONE 'America/Guayaquil')
+            WHERE id_actuador = %s
+            """,
             (estado, id_act_int),
         )
-        cursor.execute(
-            """
-            INSERT INTO historial_actuador (id_actuador, accion, fecha_hora, modo_activacion)
-            VALUES (%s, %s, (NOW() AT TIME ZONE 'America/Guayaquil'), %s)
-            """,
-            (id_act_int, estado, modo),
-        )
         conn.commit()
-
-        linea_inv = f"\n• <b>Invernadero:</b> #{id_invernadero}" if id_invernadero is not None else ""
-        telegram_ok = enviar_aviso_telegram(
-            f"💧 <b>AgroSense — Cambio de Bomba de Agua</b>{linea_inv}\n"
-            f"• <b>Bomba:</b> {nombre_actuador}\n"
-            f"• <b>Estado:</b> {estado}\n"
-            f"• <b>Modo:</b> {modo}"
-        )
 
         return jsonify({
             "ok": True,
             "id_actuador": id_act_int,
+            "id_invernadero": id_invernadero,
+            "nombre": nombre_actuador,
             "estado": estado,
-            "telegram_enviado": telegram_ok,
+            "modo_activacion": modo,
         })
     except Exception as e:
         if conn:
@@ -947,4 +960,4 @@ def cambiar_actuador():
 
 if __name__ == "__main__":
     puerto = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=puerto)
+    app.run(host="0.0.0.0", port=puerto, debug=False)
