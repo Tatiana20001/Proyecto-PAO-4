@@ -1462,37 +1462,59 @@
       if (alertasEventosCache.length > 60) alertasEventosCache = alertasEventosCache.slice(0, 60);
       renderizarAlertas();
     }
-    function renderizarAlertas() {
+    async function renderizarAlertas() {
       const recientesEl = document.getElementById('container-alertas-recientes');
       const listaEl = document.getElementById('container-alertas-lista');
       const fechaFiltro = (document.getElementById('filtro-fecha-alertas')?.value || '').trim();
-      const baseAlertas = obtenerAlertasActivas();
+      let baseAlertas = [];
+
+      if (invernaderoSeleccionado === 1) {
+        try {
+          const qs = fechaFiltro ? `&fecha=${encodeURIComponent(fechaFiltro)}` : '';
+          const resp = await fetch(`${API_BASE_URL}/api/alertas?invernadero=1${qs}`, { cache: 'no-store' });
+          const data = await resp.json();
+          baseAlertas = Array.isArray(data.alertas) ? data.alertas : [];
+        } catch (e) {
+          baseAlertas = alertasEventosCache;
+        }
+      } else {
+        const cfg = datosInvernaderos[invernaderoSeleccionado] || datosInvernaderos[1];
+        baseAlertas = Array.isArray(cfg.alertasFallback) ? cfg.alertasFallback : [];
+      }
+
       const filtradas = fechaFiltro
         ? baseAlertas.filter(a => extraerFechaISO(a.fecha || a.fecha_hora || '') === fechaFiltro)
         : baseAlertas;
+
       if (recientesEl) {
         const topDos = baseAlertas.slice(0, 2);
         if (topDos.length === 0) {
           recientesEl.innerHTML = `<p class="text-[11px] text-gray-400 py-4 text-center">Sin alertas registradas por el momento.</p>`;
         } else {
           recientesEl.innerHTML = topDos.map(a => {
-            const esAdvertencia = a.tipo === 'advertencia';
+            const esAdvertencia = String(a.severidad || a.tipo || '').toUpperCase().includes('ALT') || a.tipo === 'advertencia';
             const cls = esAdvertencia ? 'bg-amber-50/60 border-amber-100 text-amber-600' : 'bg-emerald-50/60 border-emerald-100 text-emerald-600';
             const icon = esAdvertencia ? 'fa-triangle-exclamation' : 'fa-circle-check';
-            return `<div data-searchable="alerta ${a.titulo.toLowerCase()}" class="flex items-start gap-2.5 p-2.5 ${cls} rounded-xl border text-xs"><i class="fa-solid ${icon} shrink-0 mt-0.5"></i><div><h4 class="font-bold text-gray-900 text-[11px]">${a.titulo} (${a.hora})</h4><p class="text-gray-600 text-[10px]">${a.detalle}</p></div></div>`;
+            const titulo = a.titulo || a.tipo || 'Alerta';
+            const detalle = a.detalle || a.mensaje || '';
+            const hora = a.hora || extraerHoraLegible(a.fecha_hora || '') || '';
+            return `<div data-searchable="alerta ${String(titulo).toLowerCase()}" class="flex items-start gap-2.5 p-2.5 ${cls} rounded-xl border text-xs"><i class="fa-solid ${icon} shrink-0 mt-0.5"></i><div><h4 class="font-bold text-gray-900 text-[11px]">${titulo}${hora ? ` (${hora})` : ''}</h4><p class="text-gray-600 text-[10px]">${detalle}</p></div></div>`;
           }).join('');
         }
       }
+
       if (listaEl) {
         if (filtradas.length === 0) {
           listaEl.innerHTML = `<p class="relative z-10 text-[11px] text-gray-400 py-4 text-center">${fechaFiltro ? 'No hay alertas ni eventos para la fecha seleccionada.' : 'Sin alertas ni eventos registrados todavía.'}</p>`;
         } else {
           listaEl.innerHTML = filtradas.map(a => {
-            const esAdvertencia = a.tipo === 'advertencia';
+            const esAdvertencia = String(a.severidad || a.tipo || '').toUpperCase().includes('ALT') || a.tipo === 'advertencia';
             const cls = esAdvertencia ? 'bg-amber-50 border-amber-100 text-amber-800' : 'bg-emerald-50 border-emerald-100 text-emerald-800';
             const icon = esAdvertencia ? 'fa-triangle-exclamation' : 'fa-circle-check';
-            const marcaTiempo = `${a.fecha}${a.hora ? ' · ' + a.hora : ''}`;
-            return `<div data-searchable="alerta evento ${a.titulo.toLowerCase()} ${a.fecha}" class="relative z-10 p-3 ${cls} rounded-xl border font-semibold flex items-center justify-between gap-2"><div class="flex items-center gap-2"><i class="fa-solid ${icon}"></i><span>[${a.titulo}] ${a.detalle}</span></div><span class="text-[10px] opacity-80 shrink-0 font-bold">${marcaTiempo}</span></div>`;
+            const titulo = a.titulo || a.tipo || 'Alerta';
+            const detalle = a.detalle || a.mensaje || '';
+            const marcaTiempo = a.fecha_hora || `${a.fecha || ''}${a.hora ? ' · ' + a.hora : ''}`;
+            return `<div data-searchable="alerta evento ${String(titulo).toLowerCase()} ${a.fecha || ''}" class="relative z-10 p-3 ${cls} rounded-xl border font-semibold flex items-center justify-between gap-2"><div class="flex items-center gap-2"><i class="fa-solid ${icon}"></i><span>[${titulo}] ${detalle}</span></div><span class="text-[10px] opacity-80 shrink-0 font-bold">${marcaTiempo}</span></div>`;
           }).join('');
         }
       }
@@ -1507,20 +1529,34 @@
       if (inp) inp.value = '';
       aplicarFiltrosHistorial();
     }
-    function aplicarFiltrosHistorial() {
+    async function aplicarFiltrosHistorial() {
       const tbody = document.getElementById('tbody-historial-sensores');
       if (!tbody) return;
-      const cfg = datosInvernaderos[invernaderoSeleccionado] || datosInvernaderos[1];
-      const fuente = invernaderoSeleccionado === 1 ? historialLecturasCache : (cfg.lecturasFallback || []);
       const fechaFiltro = (document.getElementById('filtro-fecha-lecturas')?.value || '').trim();
-      const lista = fechaFiltro
-        ? fuente.filter(item => extraerFechaISO(item.fecha_hora || item.fecha || item.timestamp || item.hora || '') === fechaFiltro)
-        : fuente;
+      let lista = [];
+
+      if (invernaderoSeleccionado === 1 && fechaFiltro) {
+        try {
+          const url = `${API_BASE_URL}/api/lecturas?invernadero=1&fecha=${encodeURIComponent(fechaFiltro)}&limite=2000`;
+          const resp = await fetch(url, { cache: 'no-store' });
+          const data = await resp.json();
+          lista = Array.isArray(data.historial) ? data.historial : [];
+        } catch (e) {
+          lista = [];
+        }
+      } else {
+        const cfg = datosInvernaderos[invernaderoSeleccionado] || datosInvernaderos[1];
+        const fuente = invernaderoSeleccionado === 1 ? historialLecturasCache : (cfg.lecturasFallback || []);
+        lista = fechaFiltro
+          ? fuente.filter(item => extraerFechaISO(item.fecha_hora || item.fecha || item.timestamp || item.hora || '') === fechaFiltro)
+          : fuente;
+      }
+
       if (!Array.isArray(lista) || lista.length === 0) {
         tbody.innerHTML = `<tr><td colspan="4" class="px-4 py-6 text-center text-gray-400 text-[11px]">${fechaFiltro ? 'No hay lecturas registradas en la fecha seleccionada.' : 'Sin lecturas registradas en este invernadero.'}</td></tr>`;
         return;
       }
-      tbody.innerHTML = lista.slice(0, 48).map((item, idx) => {
+      tbody.innerHTML = lista.map((item, idx) => {
         const meta = identificarMetaSensor(item, idx);
         const rawNombre = limpiarNombreSensorSinCodigo(item.nombre_sensor || item.sensor || '');
         const nomSensor = (!rawNombre || rawNombre.toLowerCase() === 'sensor') ? meta.nombre : rawNombre;
