@@ -328,7 +328,7 @@ def registrar_usuario():
         cursor.execute(
             """
             INSERT INTO usuario (nombre, correo, contrasena_hash, rol, estado, fecha_registro, rostro_descriptor)
-            VALUES (%s, %s, %s, 'visualizador', 'ACTIVO', NOW(), %s)
+            VALUES (%s, %s, %s, 'visualizador', 'ACTIVO', (NOW() AT TIME ZONE 'America/Guayaquil'), %s)
             RETURNING id_usuario
             """,
             (nombre, correo, password_hash, rostro_json),
@@ -717,7 +717,7 @@ def guardar_lectura():
         cursor.execute(
             """
             INSERT INTO lectura_sensor (id_sensor, valor, fecha_hora)
-            VALUES (%s, %s, NOW())
+            VALUES (%s, %s, (NOW() AT TIME ZONE 'America/Guayaquil'))
             """,
             (id_sensor_int, valor_float),
         )
@@ -736,7 +736,7 @@ def guardar_lectura():
                       AND id_sensor = %s
                       AND tipo = %s
                       AND leida = FALSE
-                      AND fecha_hora >= NOW() - INTERVAL '10 minutes'
+                      AND fecha_hora >= (NOW() AT TIME ZONE 'America/Guayaquil') - INTERVAL '10 minutes'
                     LIMIT 1
                     """,
                     (id_inv, id_sensor_int, tipo_alerta),
@@ -746,7 +746,7 @@ def guardar_lectura():
                         """
                         INSERT INTO alerta
                             (id_invernadero, id_sensor, tipo, mensaje, valor_lectura, severidad, fecha_hora, leida)
-                        VALUES (%s, %s, %s, %s, %s, %s, NOW(), FALSE)
+                        VALUES (%s, %s, %s, %s, %s, %s, (NOW() AT TIME ZONE 'America/Guayaquil'), FALSE)
                         """,
                         (id_inv, id_sensor_int, tipo_alerta, detalle_alerta, valor_float, severidad),
                     )
@@ -916,7 +916,7 @@ def cambiar_actuador():
         cursor.execute(
             """
             INSERT INTO historial_actuador (id_actuador, accion, fecha_hora, modo_activacion)
-            VALUES (%s, %s, NOW(), %s)
+            VALUES (%s, %s, (NOW() AT TIME ZONE 'America/Guayaquil'), %s)
             """,
             (id_act_int, estado, modo),
         )
