@@ -906,46 +906,42 @@ def cambiar_actuador():
 
         id_act_int = int(id_actuador)
         cursor.execute(
-            "SELECT nombre, tipo, id_invernadero FROM actuador WHERE id_actuador = %s",
+            """
+            SELECT nombre, tipo, id_invernadero
+            FROM actuador
+            WHERE id_actuador = %s
+            """,
             (id_act_int,),
         )
-        fila_act = cursor.fetchone()
-        if not fila_act:
-            return jsonify({"ok": False, "error": "Actuador no encontrado."}), 404
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({"ok": False, "error": "Actuador no encontrado"}), 404
 
-        nombre_actuador = str(fila_act[0] or f"Bomba #{id_act_int}").strip()
-        tipo_actuador = str(fila_act[1] or "").strip()
-        id_invernadero = fila_act[2]
-
-        if not es_actuador_bomba(nombre_actuador, tipo_actuador):
-            return jsonify({
-                "ok": False,
-                "error": "Solo se permite controlar la bomba de agua (riego).",
-            }), 400
-
-        invernadero_req = data.get("id_invernadero") or data.get("invernadero")
-        if invernadero_req is not None:
-            try:
-                id_invernadero = int(invernadero_req)
-            except (TypeError, ValueError):
-                pass
+        nombre_act, tipo_act, id_inv = row
 
         cursor.execute(
             """
             UPDATE actuador
-            SET estado = %s,
-                ultima_actualizacion = (NOW() AT TIME ZONE 'America/Guayaquil')
+            SET estado = %s
             WHERE id_actuador = %s
             """,
             (estado, id_act_int),
         )
         conn.commit()
 
+        if es_actuador_bomba(nombre_act, tipo_act):
+            icono = "💧" if estado == "ENCENDIDO" else "🛑"
+            enviar_aviso_telegram(
+                f"{icono} <b>AgroSense — Bomba de Agua</b>\n"
+                f"• <b>Invernadero:</b> #{id_inv}\n"
+                f"• <b>Actuador:</b> {nombre_act}\n"
+                f"• <b>Estado:</b> {estado}\n"
+                f"• <b>Modo:</b> {modo}"
+            )
+
         return jsonify({
             "ok": True,
             "id_actuador": id_act_int,
-            "id_invernadero": id_invernadero,
-            "nombre": nombre_actuador,
             "estado": estado,
             "modo_activacion": modo,
         })
@@ -959,5 +955,5 @@ def cambiar_actuador():
 
 
 if __name__ == "__main__":
-    puerto = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=puerto, debug=False)
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port)
