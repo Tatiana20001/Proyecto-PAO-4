@@ -1422,12 +1422,22 @@
       return catalogoSensoresInfo[idxFallback % catalogoSensoresInfo.length];
     }
     function extraerFechaISO(rawFecha) {
-      if (!rawFecha) return '';
+      if (!rawFecha && rawFecha !== 0) return '';
+      if (rawFecha instanceof Date && !Number.isNaN(rawFecha.getTime())) {
+        return rawFecha.toISOString().slice(0, 10);
+      }
       const str = String(rawFecha).trim();
       const matchIso = str.match(/^(\d{4}-\d{2}-\d{2})/);
       if (matchIso) return matchIso[1];
-      const matchLat = str.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+      const matchLat = str.match(/^(\d{2})[\/-](\d{2})[\/-](\d{4})/);
       if (matchLat) return `${matchLat[3]}-${matchLat[2]}-${matchLat[1]}`;
+      const parsed = new Date(str);
+      if (!Number.isNaN(parsed.getTime())) {
+        const y = parsed.getFullYear();
+        const m = String(parsed.getMonth() + 1).padStart(2, '0');
+        const d = String(parsed.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+      }
       return '';
     }
     function extraerHoraLegible(rawFecha, horaFallback) {
@@ -1455,9 +1465,11 @@
     function renderizarAlertas() {
       const recientesEl = document.getElementById('container-alertas-recientes');
       const listaEl = document.getElementById('container-alertas-lista');
-      const fechaFiltro = document.getElementById('filtro-fecha-alertas')?.value || '';
+      const fechaFiltro = (document.getElementById('filtro-fecha-alertas')?.value || '').trim();
       const baseAlertas = obtenerAlertasActivas();
-      const filtradas = fechaFiltro ? baseAlertas.filter(a => a.fecha === fechaFiltro) : baseAlertas;
+      const filtradas = fechaFiltro
+        ? baseAlertas.filter(a => extraerFechaISO(a.fecha || a.fecha_hora || '') === fechaFiltro)
+        : baseAlertas;
       if (recientesEl) {
         const topDos = baseAlertas.slice(0, 2);
         if (topDos.length === 0) {
@@ -1500,8 +1512,10 @@
       if (!tbody) return;
       const cfg = datosInvernaderos[invernaderoSeleccionado] || datosInvernaderos[1];
       const fuente = invernaderoSeleccionado === 1 ? historialLecturasCache : (cfg.lecturasFallback || []);
-      const fechaFiltro = document.getElementById('filtro-fecha-lecturas')?.value || '';
-      const lista = fechaFiltro ? fuente.filter(item => extraerFechaISO(item.fecha_hora || item.fecha || '') === fechaFiltro) : fuente;
+      const fechaFiltro = (document.getElementById('filtro-fecha-lecturas')?.value || '').trim();
+      const lista = fechaFiltro
+        ? fuente.filter(item => extraerFechaISO(item.fecha_hora || item.fecha || item.timestamp || item.hora || '') === fechaFiltro)
+        : fuente;
       if (!Array.isArray(lista) || lista.length === 0) {
         tbody.innerHTML = `<tr><td colspan="4" class="px-4 py-6 text-center text-gray-400 text-[11px]">${fechaFiltro ? 'No hay lecturas registradas en la fecha seleccionada.' : 'Sin lecturas registradas en este invernadero.'}</td></tr>`;
         return;
@@ -1901,8 +1915,33 @@
           else if (codigo.includes('s05') || codigo.includes('uv') || codigo.includes('radiacion')) cfg.uv = valorNum;
           else if (codigo.includes('s06') || codigo.includes('gas') || codigo.includes('aire')) cfg.gas = valorNum;
         });
-        if (ultimaTemp !== null || ultimaHum !== null) {
-          cfg.series['24h'] = { labels: etiquetas.slice(-10), temp: puntosTemp.slice(-10), hum: puntosHum.slice(-10) };
+        const seriesOrdenada = lecturas
+          .map((item) => {
+            const codigo = String(item.codigo_sensor || item.sensor || item.nombre || item.tipo || '').toLowerCase();
+            const valorNum = Number(item.valor ?? item.lectura ?? item.dato);
+            const rawFecha = item.fecha_hora || item.fecha || item.timestamp || '';
+            const ts = rawFecha ? new Date(String(rawFecha).replace(' ', 'T')).getTime() : NaN;
+            const horaItem = extraerHoraLegible(rawFecha, item.hora || '') || '--:--';
+            return { codigo, valorNum, ts: Number.isNaN(ts) ? 0 : ts, horaItem };
+          })
+          .filter(r => !Number.isNaN(r.valorNum))
+          .sort((a, b) => a.ts - b.ts);
+
+        const mapaHoras = new Map();
+        seriesOrdenada.forEach((r) => {
+          const clave = r.horaItem !== '--:--' ? r.horaItem : String(mapaHoras.size + 1);
+          if (!mapaHoras.has(clave)) mapaHoras.set(clave, { label: clave, temp: null, hum: null });
+          const entry = mapaHoras.get(clave);
+          if (r.codigo.includes('s01') || r.codigo.includes('temp')) entry.temp = r.valorNum;
+          else if (r.codigo.includes('s02') || (r.codigo.includes('hum') && !r.codigo.includes('suelo'))) entry.hum = r.valorNum;
+        });
+        const puntosAgrupados = Array.from(mapaHoras.values()).slice(-12);
+        if (puntosAgrupados.length > 0 && (ultimaTemp !== null || ultimaHum !== null)) {
+          cfg.series['24h'] = {
+            labels: puntosAgrupados.map(p => p.label),
+            temp: puntosAgrupados.map(p => p.temp),
+            hum: puntosAgrupados.map(p => p.hum)
+          };
         }
       }
       historialLecturasCache = Array.isArray(lecturas) ? lecturas : [];
@@ -2446,21 +2485,39 @@
     function toggleComandosVoz() {
       const badge = document.getElementById('badge-voz');
       const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SpeechRec) { if (badge) badge.textContent = 'No compatible'; return; }
+      if (!SpeechRec) {
+        if (badge) { badge.textContent = 'No compatible'; badge.className = 'font-bold text-rose-500'; }
+        return;
+      }
       comandosVozActivos = !comandosVozActivos;
       if (comandosVozActivos) {
-        if (badge) { badge.textContent = 'On'; badge.className = 'font-bold text-emerald-600'; }
+        if (badge) { badge.textContent = 'Escuchando'; badge.className = 'font-bold text-emerald-600'; }
         if (!speechRecognitionInstance) {
           speechRecognitionInstance = new SpeechRec();
-          speechRecognitionInstance.lang = 'es-EC'; speechRecognitionInstance.continuous = true; speechRecognitionInstance.interimResults = false;
-          speechRecognitionInstance.onresult = (event) => { const ultimo = event.results[event.results.length - 1]; if (ultimo && ultimo[0]) procesarComandoVoz(ultimo[0].transcript); };
-          speechRecognitionInstance.onend = () => { if (comandosVozActivos && !pausandoVozPorHabla) setTimeout(() => reanudarReconocimientoSiCorresponde(), 300); };
+          speechRecognitionInstance.lang = 'es-EC';
+          speechRecognitionInstance.continuous = false;
+          speechRecognitionInstance.interimResults = false;
+          speechRecognitionInstance.onresult = (event) => {
+            const ultimo = event.results[event.results.length - 1];
+            if (ultimo && ultimo[0]) procesarComandoVoz(ultimo[0].transcript);
+          };
+          speechRecognitionInstance.onerror = (event) => {
+            if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+              comandosVozActivos = false;
+              if (badge) { badge.textContent = 'Sin permiso'; badge.className = 'font-bold text-rose-500'; }
+            }
+          };
+          speechRecognitionInstance.onend = () => {
+            if (comandosVozActivos && !pausandoVozPorHabla) {
+              setTimeout(() => reanudarReconocimientoSiCorresponde(), 350);
+            }
+          };
         }
         try { speechRecognitionInstance.start(); } catch (e) {}
         hablarRespuesta('Comandos por voz activados.');
       } else {
         if (badge) { badge.textContent = 'Off'; badge.className = 'font-bold text-gray-400'; }
-        if (speechRecognitionInstance) { try { speechRecognitionInstance.stop(); } catch (e) {} }
+        if (speechRecognitionInstance) { try { speechRecognitionInstance.abort(); } catch (e) {} }
         if ('speechSynthesis' in window) window.speechSynthesis.cancel();
       }
     }
@@ -2591,4 +2648,4 @@
     document.addEventListener('DOMContentLoaded', () => { cargarUsuarioRecordado(); verificarEstadoApi(); });
   </script>
 </body>
-</html>
+</html> 
