@@ -1473,6 +1473,7 @@ async function renderizarAlertas() {
           const qs = fechaFiltro ? `&fecha=${encodeURIComponent(fechaFiltro)}` : '';
           const resp = await fetch(`${API_BASE_URL}/api/alertas?invernadero=1${qs}`, { cache: 'no-store' });
           const data = await resp.json();
+          console.log('ALERTAS API:', data);
           baseAlertas = Array.isArray(data) ? data : (data.alertas || data.eventos || data.datos || []);
         } catch (e) {
           baseAlertas = alertasEventosCache;
@@ -1557,6 +1558,7 @@ async function renderizarAlertas() {
           const url = `${API_BASE_URL}/api/lecturas?invernadero=1${qsFecha}&limite=2000`;
           const resp = await fetch(url, { cache: 'no-store' });
           const data = await resp.json();
+          console.log('HISTORIAL API:', data);
           lista = Array.isArray(data) ? data : (data.historial || data.lecturas || data.datos || []);
         } catch (e) {
           lista = [];
