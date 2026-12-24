@@ -1462,7 +1462,7 @@
       if (alertasEventosCache.length > 60) alertasEventosCache = alertasEventosCache.slice(0, 60);
       renderizarAlertas();
     }
-    async function renderizarAlertas() {
+async function renderizarAlertas() {
       const recientesEl = document.getElementById('container-alertas-recientes');
       const listaEl = document.getElementById('container-alertas-lista');
       const fechaFiltro = (document.getElementById('filtro-fecha-alertas')?.value || '').trim();
@@ -1519,6 +1519,22 @@
         }
       }
     }
+      if (listaEl) {
+        if (filtradas.length === 0) {
+          listaEl.innerHTML = `<p class="relative z-10 text-[11px] text-gray-400 py-4 text-center">${fechaFiltro ? 'No hay alertas ni eventos para la fecha seleccionada.' : 'Sin alertas ni eventos registrados todavía.'}</p>`;
+        } else {
+          listaEl.innerHTML = filtradas.map(a => {
+            const esAdvertencia = String(a.severidad || a.tipo || '').toUpperCase().includes('ALT') || a.tipo === 'advertencia';
+            const cls = esAdvertencia ? 'bg-amber-50 border-amber-100 text-amber-800' : 'bg-emerald-50 border-emerald-100 text-emerald-800';
+            const icon = esAdvertencia ? 'fa-triangle-exclamation' : 'fa-circle-check';
+            const titulo = a.titulo || a.tipo || 'Alerta';
+            const detalle = a.detalle || a.mensaje || '';
+            const marcaTiempo = a.fecha_hora || `${a.fecha || ''}${a.hora ? ' · ' + a.hora : ''}`;
+            return `<div data-searchable="alerta evento ${String(titulo).toLowerCase()} ${a.fecha || ''}" class="relative z-10 p-3 ${cls} rounded-xl border font-semibold flex items-center justify-between gap-2"><div class="flex items-center gap-2"><i class="fa-solid ${icon}"></i><span>[${titulo}] ${detalle}</span></div><span class="text-[10px] opacity-80 shrink-0 font-bold">${marcaTiempo}</span></div>`;
+          }).join('');
+        }
+      }
+    }
     function limpiarFiltroFechaAlertas() {
       const inp = document.getElementById('filtro-fecha-alertas');
       if (inp) inp.value = '';
@@ -1535,9 +1551,10 @@
       const fechaFiltro = (document.getElementById('filtro-fecha-lecturas')?.value || '').trim();
       let lista = [];
 
-      if (invernaderoSeleccionado === 1 && fechaFiltro) {
+      if (invernaderoSeleccionado === 1) {
         try {
-          const url = `${API_BASE_URL}/api/lecturas?invernadero=1&fecha=${encodeURIComponent(fechaFiltro)}&limite=2000`;
+          const qsFecha = fechaFiltro ? `&fecha=${encodeURIComponent(fechaFiltro)}` : '';
+          const url = `${API_BASE_URL}/api/lecturas?invernadero=1${qsFecha}&limite=2000`;
           const resp = await fetch(url, { cache: 'no-store' });
           const data = await resp.json();
           lista = Array.isArray(data.historial) ? data.historial : [];
@@ -1546,7 +1563,7 @@
         }
       } else {
         const cfg = datosInvernaderos[invernaderoSeleccionado] || datosInvernaderos[1];
-        const fuente = invernaderoSeleccionado === 1 ? historialLecturasCache : (cfg.lecturasFallback || []);
+        const fuente = cfg.lecturasFallback || [];
         lista = fechaFiltro
           ? fuente.filter(item => extraerFechaISO(item.fecha_hora || item.fecha || item.timestamp || item.hora || '') === fechaFiltro)
           : fuente;
@@ -1556,6 +1573,7 @@
         tbody.innerHTML = `<tr><td colspan="4" class="px-4 py-6 text-center text-gray-400 text-[11px]">${fechaFiltro ? 'No hay lecturas registradas en la fecha seleccionada.' : 'Sin lecturas registradas en este invernadero.'}</td></tr>`;
         return;
       }
+
       tbody.innerHTML = lista.map((item, idx) => {
         const meta = identificarMetaSensor(item, idx);
         const rawNombre = limpiarNombreSensorSinCodigo(item.nombre_sensor || item.sensor || '');
